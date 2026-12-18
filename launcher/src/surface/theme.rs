@@ -72,6 +72,139 @@ pub(crate) const SHEETS: [(&str, &str); 9] = [
     ("theme-swiss", include_str!("../../../themes/swiss.css")),
 ];
 
+/// Appended to the first compound of every selector: a class nothing carries, so it matches
+/// as before and adds exactly one class of specificity.
+const OUTRANK: &str = ":not(.tern-yazi-0)";
+
+/// Tern draws its own node rules (`.sf-row { display: flex; align-items: center }`) inside
+/// `@scope (.sf-region)`, while a program sheet is confined by an unscoped ancestor; at equal
+/// specificity scope proximity lets Tern's rule win, so `[data-role="yazi.columns"]` lost its
+/// grid and the columns collapsed into centered rows. One more class on every selector of
+/// every sheet restores the tie-break the sheets were written for and leaves their own order
+/// among each other unchanged. Declarations, comments and strings are copied as they are;
+/// at-rule preludes are left alone (the sheets have none).
+pub(crate) fn outrank(css: &str) -> String {
+    let bytes = css.as_bytes();
+    let mut out = String::with_capacity(css.len() + css.len() / 4);
+    let (mut copied, mut depth, mut at) = (0, 0usize, 0);
+    while at < bytes.len() {
+        match bytes[at] {
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                at = comment_end(bytes, at);
+                continue;
+            }
+            b'"' | b'\'' => {
+                at = string_end(bytes, at);
+                continue;
+            }
+            b'{' => {
+                if depth == 0 {
+                    out.push_str(&outrank_selectors(&css[copied..at]));
+                    copied = at;
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    out.push_str(&css[copied..=at]);
+                    copied = at + 1;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    out.push_str(&css[copied..]);
+    out
+}
+
+/// One rule's prelude (with any comments before it) with `OUTRANK` after each selector's first
+/// compound.
+fn outrank_selectors(prelude: &str) -> String {
+    let bytes = prelude.as_bytes();
+    let mut out = String::with_capacity(prelude.len() + 4 * OUTRANK.len());
+    let (mut copied, mut at, mut nest) = (0, 0, 0usize);
+    // Inside the first compound of the current selector, and whether it got its class yet.
+    let (mut compound, mut done) = (false, false);
+    let mark = |out: &mut String, copied: &mut usize, at: usize| {
+        out.push_str(&prelude[*copied..at]);
+        out.push_str(OUTRANK);
+        *copied = at;
+    };
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'/' && bytes.get(at + 1) == Some(&b'*') {
+            if compound && !done && nest == 0 {
+                mark(&mut out, &mut copied, at);
+                done = true;
+            }
+            at = comment_end(bytes, at);
+            continue;
+        }
+        if byte == b'"' || byte == b'\'' {
+            at = string_end(bytes, at);
+            continue;
+        }
+        match byte {
+            b'@' if nest == 0 && !compound && !done => return prelude.to_owned(),
+            b'(' | b'[' => {
+                compound |= !done;
+                nest += 1;
+            }
+            b')' | b']' => nest = nest.saturating_sub(1),
+            b',' if nest == 0 => {
+                if compound && !done {
+                    mark(&mut out, &mut copied, at);
+                }
+                (compound, done) = (false, false);
+            }
+            b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'>' | b'+' | b'~' if nest == 0 => {
+                if compound && !done {
+                    mark(&mut out, &mut copied, at);
+                    done = true;
+                }
+            }
+            b':' if nest == 0 && bytes.get(at + 1) == Some(&b':') => {
+                if compound && !done {
+                    mark(&mut out, &mut copied, at);
+                    done = true;
+                }
+                at += 1;
+            }
+            _ => compound |= !done,
+        }
+        at += 1;
+    }
+    if compound && !done {
+        mark(&mut out, &mut copied, bytes.len());
+    }
+    out.push_str(&prelude[copied..]);
+    out
+}
+
+/// The index past the `*/` closing the comment at `at`, or the end.
+fn comment_end(bytes: &[u8], at: usize) -> usize {
+    bytes[at + 2..]
+        .windows(2)
+        .position(|pair| pair == b"*/")
+        .map_or(bytes.len(), |offset| at + 2 + offset + 2)
+}
+
+/// The index past the quote closing the string at `at`, or the end.
+fn string_end(bytes: &[u8], at: usize) -> usize {
+    let quote = bytes[at];
+    let mut next = at + 1;
+    while next < bytes.len() {
+        match bytes[next] {
+            b'\\' => next += 2,
+            byte if byte == quote => return next + 1,
+            _ => next += 1,
+        }
+    }
+    bytes.len()
+}
+
 pub(crate) fn index(id: &str) -> Option<usize> {
     THEMES.iter().position(|theme| theme.id == id)
 }
@@ -143,6 +276,45 @@ mod tests {
         assert_eq!(role(amber, 100), "yazi.theme.amber.narrow");
         assert_eq!(role(amber, 160), "yazi.theme.amber");
         assert_eq!(role(&THEMES[0], 80), "yazi.theme.current");
+    }
+
+    #[test]
+    fn outrank_adds_one_class_to_every_selector_and_nothing_else() {
+        let css = concat!(
+            "/* a, {b} */\n[data-role=\"yazi.columns\"] {\n    grid-template-columns: minmax(0, 4fr) 1fr;\n}\n",
+            ":is([data-role=\"a,b\"], .c) > .d .e,\n.f:hover~.g, h1 { content: \"{,}\"; }\n",
+            "[data-role^=\"yazi.theme.\"] /* note */ .x { color: red }",
+        );
+        let n = OUTRANK;
+        assert_eq!(
+            outrank(css),
+            format!(
+                concat!(
+                    "/* a, {{b}} */\n[data-role=\"yazi.columns\"]{n} {{\n    grid-template-columns: minmax(0, 4fr) 1fr;\n}}\n",
+                    ":is([data-role=\"a,b\"], .c){n} > .d .e,\n.f:hover{n}~.g, h1{n} {{ content: \"{{,}}\"; }}\n",
+                    "[data-role^=\"yazi.theme.\"]{n} /* note */ .x {{ color: red }}",
+                ),
+                n = n
+            )
+        );
+        assert_eq!(outrank("@media (x) { .a { b: c } }"), "@media (x) { .a { b: c } }");
+        assert_eq!(outrank(".a::before{}"), format!(".a{n}::before{{}}"));
+    }
+
+    #[test]
+    fn shipped_sheets_gain_a_class_on_every_rule_and_fit_the_budget() {
+        let mut total = 0;
+        for (name, css) in SHEETS {
+            let ranked = outrank(css);
+            assert_eq!(ranked.replace(OUTRANK, ""), css, "{name} changed beyond the class");
+            let preludes = ranked.split('}').filter(|rule| rule.contains('{'));
+            for prelude in preludes.map(|rule| rule.split('{').next().unwrap()) {
+                assert!(prelude.contains(OUTRANK), "{name}: no class on {prelude:?}");
+            }
+            total += ranked.len();
+        }
+        // Tern rejects a sheet that takes a surface past 256 KiB of CSS.
+        assert!(total < 256 * 1024, "{total} bytes");
     }
 
     #[test]

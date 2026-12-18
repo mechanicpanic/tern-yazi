@@ -223,6 +223,8 @@ Yazi snapshots stay authoritative for listing, cursor, selection, marks and task
 
 Each theme is self-contained in `themes/<id>.css`, scoped under `[data-role^="yazi.theme.<id>"]` and the region roles; its layout knobs are the `--yazi-*` custom properties (column widths, gaps, radii, row/status heights, paddings, `--yazi-pill`). Structural differences are flags on the registry entry rather than ID checks in the view: `narrow` (append `.narrow` below 120 columns), `plain_parent` (no parent-column icons), `ordinals` (listing ordinals in rows) and `tray` (a bounded selection tray in the dock). A new theme needs its stylesheet, an `include_str!` entry in `SHEETS` and an entry in `THEMES`.
 
+Tern draws its own node rules (`.sf-row`, `.sf-card`, …) inside `@scope (.sf-region)`, and scope proximity lets them beat an unconfined program rule of equal specificity; without help, `[data-role="yazi.columns"] { display: grid }` loses to `.sf-row { display: flex; align-items: center }` and the columns collapse into short centered rows. `theme::outrank` therefore appends `:not(.tern-yazi-0)` to the first compound of every selector before a sheet is sent: one class of specificity on every rule, so the sheets keep their order among themselves and win the ties with Tern's rules. Write selectors as if they win ties; don't add the class by hand. At-rule blocks are sent unchanged, so keep rules out of `@media` and similar.
+
 ## 6. Keys
 
 | Key | Behavior |

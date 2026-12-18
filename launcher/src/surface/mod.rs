@@ -511,7 +511,7 @@ fn attach(log: &mut Log) -> io::Result<Option<(Session<Msg>, Link, Surface)>> {
         }
     };
     for (name, css) in theme::SHEETS {
-        if let Err(error) = session.stylesheet(sf, name, Some(css)) {
+        if let Err(error) = session.stylesheet(sf, name, Some(&theme::outrank(css))) {
             log.line(format!("stylesheet {name} failed: {error}"));
         }
     }
