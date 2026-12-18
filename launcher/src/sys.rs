@@ -1,14 +1,14 @@
 //! Process-boundary helpers: libc wrappers, private directory traversal, signal capture and the
 //! JSON accessors shared by the helper modes.
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-// Linux PTY and signal operations stay at the process boundary.
+// PTY and signal operations stay at the process boundary.
 #[link(name = "util")]
 extern "C" {}
 
@@ -70,6 +70,37 @@ pub(crate) fn private_dir(path: &Path) -> io::Result<OwnedFd> {
         }
     }
     Ok(current)
+}
+
+/// Entry names of the directory open at `dir`, read through a duplicate of that descriptor
+/// rather than a replaceable pathname.
+pub(crate) fn dir_entries(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
+    let fd = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(last_error());
+    }
+    let stream = unsafe { libc::fdopendir(fd) };
+    if stream.is_null() {
+        let error = last_error();
+        unsafe { libc::close(fd) };
+        return Err(error);
+    }
+    // The duplicate shares the original's offset; start from the beginning.
+    unsafe { libc::rewinddir(stream) };
+    let mut names = Vec::new();
+    loop {
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        let bytes = name.to_bytes();
+        if bytes != b"." && bytes != b".." {
+            names.push(OsStr::from_bytes(bytes).to_os_string());
+        }
+    }
+    unsafe { libc::closedir(stream) };
+    Ok(names)
 }
 
 pub(crate) fn invalid(message: &str) -> io::Error {

@@ -35,7 +35,7 @@ Press `T` in the browser to preview the layout themes live; Enter keeps the choi
 
 ## Requirements
 
-- Linux (x86_64)
+- Linux (x86_64) or macOS (Apple Silicon)
 - [Tern](https://stencil.so/) >= 0.7.0
 - [Yazi](https://github.com/sxyazi/yazi) & `ya` >= 26.9.1
 - Rust & Cargo (to compile the launcher)
@@ -44,9 +44,9 @@ Press `T` in the browser to preview the layout themes live; Enter keeps the choi
 ## Installation
 
 ```sh
-git clone https://github.com/Liushenwuzhu-Alpaca/tern-yazi.git
+git clone https://github.com/mechanicpanic/tern-yazi.git
 cd tern-yazi
-sh install.sh --real /usr/bin/yazi
+sh install.sh --real /usr/bin/yazi   # Homebrew on macOS: --real /opt/homebrew/bin/yazi
 export PATH="$HOME/.local/bin:$PATH"
 
 mkdir -p "$HOME/.config/yazi/plugins"
@@ -62,10 +62,23 @@ Enable the Yazi plugin in your `~/.config/yazi/init.lua`:
 require("tern"):setup()
 ```
 
+On macOS the wrapper must come before `/opt/homebrew/bin` on the `PATH` your Tern shells see. The installer records the path you pass to `--real` as is, so a Homebrew upgrade of Yazi keeps working.
+
 ### Usage
 
 - **Inside Tern**: run `yazi` in any shell pane; the browser takes over that pane until `q`. The palette entry or Ctrl+Alt+Y opens a new pane to the right running the browser in the focused pane's directory.
 - **Outside Tern**: the wrapper runs your original Yazi with all arguments passed through.
+
+### macOS port
+
+This fork adds macOS to [Liushenwuzhu-Alpaca/tern-yazi](https://github.com/Liushenwuzhu-Alpaca/tern-yazi). The differences from Linux:
+
+- The no-replace rename uses `renamex_np(RENAME_EXCL)` instead of `renameat2(RENAME_NOREPLACE)`.
+- macOS has no child subreaper: descendants orphaned when Yazi's process group stops are reaped by launchd.
+- Inbox cleanup lists the pinned directory through its descriptor (`fdopendir`) on both systems, not `/proc/self/fd`.
+- Without `XDG_RUNTIME_DIR` the inbox is `/private/tmp/tern-yazi` (macOS `/tmp` is a symlink, and the inbox path is opened without following symlinks).
+- The installer falls back to `shasum -a 256` and no longer needs GNU `readlink -m`.
+- The real-GUI interaction suite (`launcher/tests/interaction.rs`) reads `/proc` and the Wayland/X11 clipboard, so it builds on Linux only. Unit tests and clippy run on both.
 
 ## License
 

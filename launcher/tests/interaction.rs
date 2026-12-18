@@ -1,6 +1,8 @@
 //! Real GUI interaction tests. No state or backend response is synthesized.
 //! Run through tests/interaction.sh on Wayland/X11; prerequisites fail rather than skip.
 //! Tern 0.7 `serve` runs without a daemon, so these tests explicitly use a daemon-backed window.
+//! The harness reads `/proc` and drives Wayland/X11 clipboards, so it is Linux-only.
+#![cfg(target_os = "linux")]
 
 use serde_json::{json, Value};
 use std::collections::BTreeSet;

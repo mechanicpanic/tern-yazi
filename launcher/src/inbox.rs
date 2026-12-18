@@ -3,14 +3,22 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::sys::{cstr, last_error, private_dir};
+use crate::sys::{cstr, dir_entries, last_error, private_dir};
+
+/// The inbox parent without `XDG_RUNTIME_DIR`. The runtime path is walked with no-follow opens,
+/// and macOS `/tmp` is a symlink to `/private/tmp`; the plugin's `/tmp/tern-yazi` names the same
+/// directory.
+#[cfg(target_os = "macos")]
+const DEFAULT_RUNTIME: &str = "/private/tmp";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_RUNTIME: &str = "/tmp";
 
 pub(crate) const STATE_CAP: usize = 256 * 1024;
 pub(crate) const LISTING_CAP: usize = 16 * 1024 * 1024;
@@ -31,7 +39,7 @@ impl Inbox {
         let base = runtime
             .as_ref()
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_RUNTIME));
         let parent = private_dir(&base)?;
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(parent.as_raw_fd(), &mut stat) } != 0 {
@@ -290,9 +298,9 @@ impl Drop for Inbox {
         }
         let prefix = format!("reply-{}-{}-", self.cid, self.token);
         // Readdir through the pinned directory rather than a replaceable pathname.
-        if let Ok(entries) = fs::read_dir(format!("/proc/self/fd/{}", self.dir.as_raw_fd())) {
-            for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str() {
+        if let Ok(entries) = dir_entries(&self.dir) {
+            for entry in entries {
+                if let Some(name) = entry.to_str() {
                     if name.starts_with(&prefix)
                         && (name.ends_with(".json") || name.ends_with(".json.tmp"))
                     {
@@ -329,6 +337,9 @@ pub(crate) mod fixture {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+            // The inbox walks its path with no-follow opens; macOS temp paths sit under the
+            // `/var` symlink.
+            let path = fs::canonicalize(path).unwrap();
             Self {
                 inbox: Inbox {
                     dir: private_dir(&path).unwrap(),

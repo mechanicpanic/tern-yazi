@@ -217,8 +217,8 @@ impl Backend {
             libc::forkpty(
                 &mut master,
                 std::ptr::null_mut(),
-                std::ptr::null(),
-                &dimensions,
+                std::ptr::null_mut(),
+                &mut dimensions,
             )
         };
         if pid < 0 {

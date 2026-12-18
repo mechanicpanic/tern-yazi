@@ -93,7 +93,9 @@ pub(crate) fn passthrough(real: &OsStr, args: &[OsString]) -> io::Result<i32> {
 pub(crate) fn prepare() -> libc::mode_t {
     let caller_umask = unsafe { libc::umask(0o077) };
     install_signals();
-    // Reap orphaned descendants after the Yazi process group is terminated.
+    // Reap orphaned descendants after the Yazi process group is terminated. macOS has no
+    // subreaper: orphans go to launchd, which reaps them.
+    #[cfg(target_os = "linux")]
     unsafe {
         libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
     }
@@ -177,7 +179,8 @@ impl Startup {
     }
 }
 
-/// Stops the Yazi process group, then collects orphans the subreaper inherited.
+/// Stops the Yazi process group, then collects orphans the subreaper inherited (Linux) or
+/// the remaining children (macOS).
 pub(crate) fn shutdown(mut backend: Backend) {
     backend.stop();
     let reap_deadline = Instant::now() + Duration::from_millis(500);

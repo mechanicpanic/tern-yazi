@@ -35,7 +35,7 @@
 
 ## 环境要求
 
-- Linux (x86_64)
+- Linux (x86_64) 或 macOS (Apple Silicon)
 - [Tern](https://stencil.so/) >= 0.7.0
 - [Yazi](https://github.com/sxyazi/yazi) 与 `ya` >= 26.9.1
 - Rust 与 Cargo（用于编译启动器）

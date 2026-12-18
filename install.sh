@@ -29,9 +29,19 @@ original=$lib/tern-yazi-launch.real
 manifest=$lib/tern-yazi-launch.owned
 marker='# tern-yazi owned launcher wrapper v1'
 
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256() { sha256sum; }
+else
+    sha256() { shasum -a 256; }
+fi
 hash() {
-    sum=$(sha256sum < "$1") || return 1
+    sum=$(sha256 < "$1") || return 1
     printf '%s\n' "${sum%% *}"
+}
+# `readlink -m` is GNU-only: resolve the existing directory and keep the final name.
+resolve_new() {
+    resolved_dir=$(CDPATH= cd -P -- "$(dirname -- "$1")" && pwd -P) || return 1
+    printf '%s/%s\n' "$resolved_dir" "$(basename -- "$1")"
 }
 owned_marker() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 1
@@ -97,10 +107,10 @@ if [ -z "$real" ]; then
         candidate=$directory/yazi
         [ -f "$candidate" ] && [ -x "$candidate" ] || continue
         resolved=$(readlink -f -- "$candidate") || continue
-        target=$(readlink -m -- "$wrapper") || fail 'cannot resolve wrapper destination'
+        target=$(resolve_new "$wrapper") || fail 'cannot resolve wrapper destination'
         [ "$resolved" != "$target" ] || continue
         owned_marker "$resolved" && continue
-        real=$resolved
+        real=$candidate
         break
     done
     IFS=$old_ifs
@@ -108,10 +118,13 @@ fi
 [ -n "$real" ] || fail 'original Yazi was not found on PATH; pass --real /path/to/yazi'
 case $real in *'
 '*) fail 'original executable path cannot contain a newline' ;; esac
-real=$(readlink -f -- "$real") || fail 'cannot resolve original Yazi'
-[ -f "$real" ] && [ -x "$real" ] || fail 'original Yazi must be an executable file'
-[ "$real" != "$(readlink -m -- "$wrapper")" ] && [ "$real" != "$(readlink -m -- "$helper")" ] || fail 'original Yazi cannot be the installed launcher'
-owned_marker "$real" && fail 'original Yazi cannot be another tern-yazi wrapper'
+case $real in /*) ;; *) real=$PWD/$real ;; esac
+# Record the path as given: package managers such as Homebrew keep a stable symlink while the
+# versioned target moves on upgrade. Safety checks run on the resolved file.
+resolved_real=$(readlink -f -- "$real") || fail 'cannot resolve original Yazi'
+[ -f "$resolved_real" ] && [ -x "$resolved_real" ] || fail 'original Yazi must be an executable file'
+[ "$resolved_real" != "$(resolve_new "$wrapper")" ] && [ "$resolved_real" != "$(resolve_new "$helper")" ] || fail 'original Yazi cannot be the installed launcher'
+owned_marker "$resolved_real" && fail 'original Yazi cannot be another tern-yazi wrapper'
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 command -v cargo >/dev/null 2>&1 || fail 'Cargo is required to build the native Rust launcher'
